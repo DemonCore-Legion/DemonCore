@@ -1,4 +1,6 @@
 #include "pit_of_saron.h"
+#include "TemporarySummon.h"
+#include "PassiveAI.h"
 #include "LFGMgr.h"
 #include "Group.h"
 
@@ -250,7 +252,7 @@ class boss_tyrannus : public CreatureScript
 
             void EnterCombat(Unit* /*who*/) override
             {
-                DoScriptText(SAY_AGGRO, me);
+                // Combat dialogue is controlled by the intro sequence.
             }
 
             void AttackStart(Unit* victim) override
@@ -275,13 +277,13 @@ class boss_tyrannus : public CreatureScript
             void KilledUnit(Unit* victim) override
             {
                 if (victim->GetTypeId() == TYPEID_PLAYER)
-                    DoScriptText(RAND(SAY_SLAY_1, SAY_SLAY_2), me);
+                    Talk(9);
             }
 
             void JustDied(Unit* /*killer*/) override
             {
                 _JustDied();
-                DoScriptText(SAY_DEATH, me);
+                Talk(10);
                 if (instance)
                 {
                     Map::PlayerList const& players = me->GetMap()->GetPlayers();
@@ -322,13 +324,10 @@ class boss_tyrannus : public CreatureScript
                         switch(m_uiAtackPhase)
                         {
                             case 0:
-                                DoScriptText(SAY_TYRANNUS_INTRO_1, me);
+                                Talk(6);
                                 instance->SetData(DATA_GAUNTLET, DONE);
-                                ++m_uiAtackPhase;
-                                break;
-                            case 1:
-                                ++m_uiAtackPhase;
-                                m_uiAtackTimer = 8000;
+                                m_uiAtackPhase = 2;
+                                m_uiAtackTimer = 15000;
                                 break;
                             case 2:
                                 if(Creature* pMartin = GetClosestCreatureWithEntry(me, 37580, 1525.0f))
@@ -343,25 +342,59 @@ class boss_tyrannus : public CreatureScript
                                 m_uiAtackTimer = 8000;
                                 break;
                             case 3:    
-                                DoScriptText(SAY_TYRANNUS_INTRO_3, me);
+                                Talk(7);
                                 ++m_uiAtackPhase;
-                                m_uiAtackTimer = 7000;
+                                m_uiAtackTimer = 15000;
                                 break;
                             case 4:
-                                if (Creature* rimeflang = GetClosestCreatureWithEntry(me, 36661, 325.0f))
+                                if (Creature* rimeflang =
+                                    GetClosestCreatureWithEntry(me, 36661, 325.0f))
                                 {
                                     rimeflang->AI()->DoAction(EXIT_VEHICLE);
                                     rimeflang->SetReactState(REACT_PASSIVE);
-                                    rimeflang->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_SELECTABLE | UNIT_FLAG_NON_ATTACKABLE);
-                                    rimeflang->SetInCombatWithZone();
-                                    rimeflang->AI()->DoAction(ACTION_START_RIMEFANG);    //set rimefang also infight
+                                    rimeflang->SetFlag(
+                                        UNIT_FIELD_FLAGS,
+                                        UNIT_FLAG_NOT_SELECTABLE |
+                                        UNIT_FLAG_NON_ATTACKABLE);
                                 }
-                                me->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_SELECTABLE | UNIT_FLAG_NON_ATTACKABLE);
+
+                                m_uiAtackPhase = 9;
+                                m_uiAtackTimer = 2000;
+                                break;
+
+                            case 9:
+                                me->RemoveFlag(
+                                    UNIT_FIELD_FLAGS,
+                                    UNIT_FLAG_NOT_SELECTABLE |
+                                    UNIT_FLAG_NON_ATTACKABLE);
+
                                 me->SetReactState(REACT_AGGRESSIVE);
                                 DoCast(me, SPELL_FULL_HEAL);
+
+                                Talk(8);
                                 DoZoneInCombat();
-                                m_uiAtackPhase = urand(5, 8);
+
+                                if (Creature* rimeflang =
+                                    GetClosestCreatureWithEntry(me, 36661, 325.0f))
+                                {
+                                    rimeflang->SetInCombatWithZone();
+                                    rimeflang->AI()->DoAction(
+                                        ACTION_START_RIMEFANG);
+                                }
+
+                                m_uiAtackPhase = 10;
                                 m_uiAtackTimer = 5000;
+                                break;
+
+                            case 10:
+                                if (Unit* target =
+                                    SelectTarget(
+                                        SELECT_TARGET_RANDOM,
+                                        1, 0.0f, true))
+                                    DoCast(target, SPELL_OVERLORD_BRAND);
+
+                                m_uiAtackPhase = 6;
+                                m_uiAtackTimer = 10000;
                                 break;
                             case 5:
                                 if (Unit *target = SelectTarget(SELECT_TARGET_RANDOM, 1, 0.0f, true))
@@ -375,17 +408,17 @@ class boss_tyrannus : public CreatureScript
                                 m_uiAtackTimer = urand(14000,15000);
                                 break;
                             case 7:
-                                DoScriptText(SAY_DARK_MIGHT_1, me);
-                                DoScriptText(SAY_DARK_MIGHT_2, me);
+                                Talk(13);
+                                Talk(14);
                                 DoCast(me, SPELL_UNHOLY_POWER);
                                 m_uiAtackPhase = urand(5, 6);
                                 m_uiAtackTimer = 20000;
                                 break;
                             case 8:
-                                DoScriptText(SAY_MARK_RIMEFANG_1, me);
+                                Talk(11);
                                 if (Unit* target = SelectTarget(SELECT_TARGET_RANDOM,0))
                                 {
-                                    DoScriptText(SAY_MARK_RIMEFANG_2, me, target);
+                                    Talk(12, target ? target->GetGUID() : ObjectGuid::Empty);
                                     DoCast(target, SPELL_MARK_OF_RIMEFANG);
                                 }
                                 m_uiAtackPhase = urand(5,7);
@@ -401,6 +434,13 @@ class boss_tyrannus : public CreatureScript
 
         CreatureAI* GetAI(Creature* creature) const override
         {
+            // The cinematic vehicle uses the same passenger entry as the boss.
+            // Do not initialize encounter AI for that passenger.
+            if (TempSummon* summon = creature->ToTempSummon())
+                if (Unit* owner = ObjectAccessor::GetUnit(*creature, summon->GetSummonerGUID()))
+                    if (owner->GetEntry() == NPC_TYRANNUS_EVENTS)
+                        return new NullCreatureAI(creature);
+
             return GetAIForInstance<boss_tyrannusAI>(creature, PoSScriptName);
         }
 };
@@ -412,6 +452,12 @@ class boss_rimefang : public CreatureScript
 
         struct boss_rimefangAI : public BossAI
         {
+            void CalcExitVehiclePos(Position& pos) override
+            {
+                // Tyrannus must dismount at the ground combat position.
+                pos = miscPos;
+            }
+
             boss_rimefangAI(Creature* creature) : BossAI(creature, DATA_RIMEFLANG)
             {
                 m_bIsRegularMode = creature->GetMap()->IsRegularDifficulty();
@@ -663,7 +709,6 @@ class at_tyrannus_gauntlet_starter : public AreaTriggerScript
                 return false;
 
             if (instance->GetData(DATA_GAUNTLET) != DONE && instance->GetData(DATA_GAUNTLET) != IN_PROGRESS && instance->GetBossState(DATA_ICK) != IN_PROGRESS && instance->GetBossState(DATA_ICK) != NOT_STARTED && instance->GetBossState(DATA_GARFROST) != IN_PROGRESS && instance->GetBossState(DATA_GARFROST) != NOT_STARTED && instance->GetBossState(DATA_TYRANNUS) != IN_PROGRESS && instance->GetBossState(DATA_TYRANNUS) != DONE)
-                if (Creature* tyrannus = ObjectAccessor::GetCreature(*player, instance->GetGuidData(DATA_TYRANNUS)))
                 {
                     instance->SetData(DATA_GAUNTLET, IN_PROGRESS);
                     return true;
@@ -1339,48 +1384,96 @@ public:
     }    
 };
     
-class npc_ice_mob_bomb : public CreatureScript
+class npc_pos_icicle_trigger : public CreatureScript
 {
 public:
-    npc_ice_mob_bomb() : CreatureScript("npc_ice_mob_bomb") {}
+    npc_pos_icicle_trigger() :
+        CreatureScript("npc_pos_icicle_trigger") {}
 
-    struct npc_ice_mob_bombAI: public ScriptedAI
+    struct npc_pos_icicle_triggerAI : public NullCreatureAI
     {
-        npc_ice_mob_bombAI(Creature* creature) : ScriptedAI(creature) {}
-
-        uint32 creatureEntry;
-        uint32 m_uiSpeech_Timer;
-        uint8 m_uiOutro_Phase;
-
-        void Reset() override
+        npc_pos_icicle_triggerAI(Creature* creature) :
+            NullCreatureAI(creature)
         {
-            m_uiOutro_Phase     = 0;
-            m_uiSpeech_Timer    = 1000;
+            instance = me->GetInstanceScript();
+            timer = urand(0, 16000);
         }
+
+        InstanceScript* instance;
+        uint32 timer;
 
         void UpdateAI(uint32 diff) override
         {
-            if (m_uiSpeech_Timer < diff)
+            if (!instance || !instance->GetData(DATA_ICICLE_ACTIVE))
             {
-                switch(m_uiOutro_Phase)
-                {
-                    case 0:
-                        DoCast(62234);
-                        DoCast(69426);
-                        m_uiOutro_Phase=0;
-                        m_uiSpeech_Timer = 12000;
-                        break;
-                }
-            } else m_uiSpeech_Timer -= diff;
+                timer = 0;
+                return;
+            }
+
+            if (!timer)
+                timer = urand(1000, 16000);
+
+            if (timer <= diff)
+            {
+                me->CastSpell(me, 69424, false);
+                timer = urand(16000, 24000);
+            }
+            else
+                timer -= diff;
+        }
+    };
+
+    CreatureAI* GetAI(Creature* creature) const override
+    {
+        return new npc_pos_icicle_triggerAI(creature);
+    }
+};
+
+class npc_ice_mob_bomb : public CreatureScript
+{
+public:
+    npc_ice_mob_bomb() :
+        CreatureScript("npc_ice_mob_bomb") {}
+
+    struct npc_ice_mob_bombAI : public NullCreatureAI
+    {
+        npc_ice_mob_bombAI(Creature* creature) :
+            NullCreatureAI(creature)
+        {
+            timer1 = 2500;
+            timer2 = 7000;
         }
 
+        uint32 timer1;
+        uint32 timer2;
+
+        void UpdateAI(uint32 diff) override
+        {
+            if (timer1 <= diff)
+            {
+                me->CastSpell(me, 69428, false);
+                me->CastSpell(me, 69426, true);
+                timer1 = 60000;
+            }
+            else
+                timer1 -= diff;
+
+            if (timer2 <= diff)
+            {
+                me->SetDisplayId(11686);
+                timer2 = 60000;
+            }
+            else
+                timer2 -= diff;
+        }
     };
+
     CreatureAI* GetAI(Creature* creature) const override
     {
         return new npc_ice_mob_bombAI(creature);
-    }    
+    }
 };
-    
+
 enum 
 {
     SAY_TYRANNUS_DEATH                          = -1659007,
@@ -1721,5 +1814,6 @@ void AddSC_boss_tyrannus()
     //new boss_sindra();
     //new npc_sylvanas_jaina_pos_end();
     new npc_ice_mob_bomb();
+    new npc_pos_icicle_trigger();
     //new npc_tyr_event_pit();
 }

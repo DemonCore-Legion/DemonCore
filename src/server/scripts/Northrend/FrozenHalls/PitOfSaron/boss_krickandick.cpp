@@ -16,6 +16,7 @@
  */
 
 #include "pit_of_saron.h"
+#include "Vehicle.h"
 
 enum Spells
 {
@@ -382,9 +383,30 @@ class boss_krick : public CreatureScript
                             break;
                         case EVENT_OUTRO_6:
                             _instanceScript->SetBossState(DATA_ICK, SPECIAL);
-                            _events.ScheduleEvent(EVENT_OUTRO_7, 5000);
+
+                            if (Creature* tyrannus = me->SummonCreature(
+                                NPC_TYRANNUS_EVENTS, outroPos[1],
+                                TEMPSUMMON_TIMED_DESPAWN, 90000))
+                            {
+                                _tyrannusGUID = tyrannus->GetGUID();
+                                tyrannus->SetReactState(REACT_PASSIVE);
+                                tyrannus->SetFlag(UNIT_FIELD_FLAGS,
+                                    UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE);
+                                tyrannus->SetCanFly(true);
+                                tyrannus->SetDisableGravity(true);
+                                tyrannus->SetSpeed(MOVE_FLIGHT, 3.5f, true);
+                                tyrannus->GetMotionMaster()->MovePoint(0, outroPos[4]);
+                            }
+
+                            _events.ScheduleEvent(EVENT_OUTRO_7, 8000);
                             break;
                         case EVENT_OUTRO_7:
+                            if (Creature* tyrannus = ObjectAccessor::GetCreature(*me, _tyrannusGUID))
+                            {
+                                tyrannus->SetFacingToObject(me);
+                                tyrannus->AI()->Talk(SAY_TYRANNUS_OUTRO_7);
+                            }
+
                             _events.ScheduleEvent(EVENT_OUTRO_8, 5000);
                             break;
                         case EVENT_OUTRO_8:
@@ -395,8 +417,10 @@ class boss_krick : public CreatureScript
                             break;
                         case EVENT_OUTRO_9:
                             Talk(SAY_KRICK_OUTRO_8);
-                            // TODO: Tyrannus starts killing Krick.
-                            // there shall be some visual spell effect
+                            if (Creature* tyrannus = ObjectAccessor::GetCreature(*me, _tyrannusGUID))
+                                if (Vehicle* vehicle = tyrannus->GetVehicleKit())
+                                    if (Unit* rider = vehicle->GetPassenger(0))
+                                        rider->CastSpell(me, SPELL_NECROMANTIC_POWER, true);
                             _events.ScheduleEvent(EVENT_OUTRO_10, 1000);
                             break;
                         case EVENT_OUTRO_10:
@@ -412,7 +436,15 @@ class boss_krick : public CreatureScript
                             _events.ScheduleEvent(EVENT_OUTRO_12, 3000);
                             break;
                         case EVENT_OUTRO_12:
-                            _events.ScheduleEvent(EVENT_OUTRO_13, 2000);
+                            if (Creature* tyrannus = ObjectAccessor::GetCreature(*me, _tyrannusGUID))
+                            {
+                                tyrannus->AI()->Talk(SAY_TYRANNUS_OUTRO_9);
+                                tyrannus->SetSpeed(MOVE_FLIGHT, 3.0f, true);
+                                tyrannus->GetMotionMaster()->MovePoint(0, outroPos[7]);
+                                tyrannus->DespawnOrUnsummon(20000);
+                            }
+
+                            _events.ScheduleEvent(EVENT_OUTRO_13, 8000);
                             break;
                         case EVENT_OUTRO_13:
                             if (Creature* jainaOrSylvanas = ObjectAccessor::GetCreature(*me, _outroNpcGUID))
