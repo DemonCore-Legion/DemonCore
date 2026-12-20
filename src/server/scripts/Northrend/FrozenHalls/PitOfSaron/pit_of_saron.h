@@ -39,6 +39,7 @@ enum DataTypes
     DATA_RIMEFLANG          = 9,
     DATA_SINDRA             = 10,
     DATA_GAUNTLET           = 11,
+    DATA_ICICLE_ACTIVE      = 12,
 };
 
 enum CreatureIds
